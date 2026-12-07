@@ -102,3 +102,11 @@ Run `claude plugin uninstall axiom-chiron` and, if you added the marketplace, `c
 I designed it, set the rules for what it may read and keep, and tested it on my own system. AI agents wrote the code under my spec and review. I read Python; I don't claim to write it by hand.
 
 Percy Keith, Deploy Axiom. MIT license.
+
+## Grok Build (Terminal UI)
+
+**On Grok:** The opt-in `chiron` skill adapts one reply. It does not store or infer levels automatically, intercept `/chiron` controls, or change tool permission behavior.
+
+`UserPromptSubmit` → Grok `UserPromptSubmit`, but there is no documented `additionalContext` equivalent. Hook intentionally not installed.
+
+Use `grok inspect --json` with the plugin root to verify discovery and trust before relying on this port.

@@ -1,0 +1,13 @@
+{
+  "name": "axiom-chiron",
+  "description": "Opt-in coaching skill; no automatic per-turn level advice or approval gate on Grok.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Deploy Axiom"
+  },
+  "homepage": "https://github.com/percyhendrux123-prog/hermes-chiron",
+  "repository": "https://github.com/percyhendrux123-prog/hermes-chiron",
+  "license": "MIT",
+  "hooks": "./hooks/grok.json",
+  "skills": "./grok-skills"
+}
