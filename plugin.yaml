@@ -1,8 +1,8 @@
 name: chiron
-version: 0.2.0
+version: 0.2.1
 manifest_version: 2
 api_version: 1
-description: An advisor who is also a friend. Reads your level per topic from your own words and adjusts how the agent talks; always asks before risky steps.
+description: An advisor who is also a friend. Reads your level per topic from your own words and adjusts how the agent talks; tells the agent to ask before risky steps.
 author: Deploy Axiom
 license: MIT
 tags: [advisor, onboarding, accessibility, beginners, guidance]
