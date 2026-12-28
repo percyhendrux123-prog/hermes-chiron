@@ -121,6 +121,10 @@ class SessionState:
         self.off = off  # the person typed /chiron off; beats always_on
         self.topics = {}
 
+    def active(self, always_on):
+        """`on` is only what the person typed, so turning always_on off again ends the notes it started."""
+        return self.on or (always_on and not self.off)
+
     def topic(self, name):
         if name not in self.topics:
             self.topics[name] = TopicState()
@@ -309,11 +313,9 @@ def run_command(store, sid, raw, always_on):
     args = (raw or "").strip().split()
     with store.locked():
         st = store._get(sid)
-        if always_on and not st.off:
-            st.on = True
         if not args or args[0] == "status":
             lv = {k: v.level + (" (yours)" if v.pinned else "") for k, v in st.topics.items()} or {"general": "beginner"}
-            return (f"Chiron is {'on' if st.on else 'off'} for this session. Levels: "
+            return (f"Chiron is {'on' if st.active(always_on) else 'off'} for this session. Levels: "
                     + ", ".join(f"{k}={v}" for k, v in lv.items()))
         if args[0] in ("on", "off"):
             st.on = args[0] == "on"
@@ -373,9 +375,7 @@ def handle(event, store):
         return None
     with store.locked():  # one cross-process transaction: read, apply the turn, write
         st = store._get(sid)
-        if always_on() and not st.off:
-            st.on = True
-        if not st.on:
+        if not st.active(always_on()):
             return None
         st = read_turn(st, users_words(prompt))
         store._put(sid, st)

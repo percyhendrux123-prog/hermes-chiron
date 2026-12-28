@@ -114,6 +114,10 @@ class SessionState:
     turns: int = 0
     off: bool = False  # the person typed /chiron off; beats always_on
 
+    def active(self, always_on: bool) -> bool:
+        """`on` is only what the person typed, so turning always_on off again ends the notes it started."""
+        return self.on or (always_on and not self.off)
+
     def topic(self, name: str) -> TopicState:
         if name not in self.topics:
             self.topics[name] = TopicState()
@@ -294,11 +298,9 @@ def command(store: Store, sid: str, raw: str, always_on: bool = False) -> str:
 def _command(store: Store, sid: str, raw: str, always_on: bool) -> str:
     args = (raw or "").strip().split()
     st = store._get(sid)
-    if always_on and not st.off:
-        st.on = True
     if not args or args[0] == "status":
         lv = {k: v.level + (" (yours)" if v.pinned else "") for k, v in st.topics.items()} or {"general": "beginner"}
-        return f"Chiron is {'on' if st.on else 'off'} for this session. Levels: " + ", ".join(f"{k}={v}" for k, v in lv.items())
+        return f"Chiron is {'on' if st.active(always_on) else 'off'} for this session. Levels: " + ", ".join(f"{k}={v}" for k, v in lv.items())
     if args[0] in ("on", "off"):
         st.on = args[0] == "on"
         st.off = not st.on

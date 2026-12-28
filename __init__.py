@@ -51,9 +51,7 @@ def register(ctx):
                 return None
             with store.locked():  # one cross-process transaction: read, apply the turn, write
                 st = store._get(session_id)
-                if always_on() and not st.off:
-                    st.on = True
-                if not st.on:
+                if not st.active(always_on()):
                     return None
                 st = read_turn(st, msg)
                 store._put(session_id, st)

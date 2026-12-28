@@ -196,6 +196,18 @@ class TestHardening(HookCase):
         self.say("/chiron on", env_extra=on)
         self.assertIsNotNone(self.say("hello", env_extra=on))
 
+    def test_turning_always_on_off_ends_it_in_open_sessions_that_never_asked(self):
+        on = {"CLAUDE_PLUGIN_OPTION_ALWAYS_ON": "true"}
+        self.say("/chiron on", "asked", env_extra=on)
+        for sid in ("s", "asked", "leveled"):
+            self.assertIsNotNone(self.say("hello", sid, env_extra=on))
+        self.say("/chiron level code pro", "leveled", env_extra=on)
+        self.say("/chiron reset", "leveled", env_extra=on)
+        self.assertIsNone(self.say("hello", "s"))
+        self.assertIsNone(self.say("hello", "leveled"))
+        self.assertIn("Chiron is off", self.say("/chiron status", "s")["reason"])
+        self.assertIsNotNone(self.say("hello", "asked"))
+
     def test_i_am_and_curly_apostrophes(self):
         self.say("/chiron on")
         for i, phrase in enumerate(("I am a developer", "I\u2019m a developer")):

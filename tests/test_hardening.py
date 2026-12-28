@@ -17,7 +17,8 @@ spec.loader.exec_module(pkg)
 core = sys.modules["chiron_h.core"]
 
 
-def plugin(tmp_path, monkeypatch, **config):
+def plugin(tmp_path, monkeypatch, settings=None, **config):
+    config = config if settings is None else settings
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.setattr(pkg, "_data_dir", lambda: tmp_path / "plugin-data" / "chiron")
 
@@ -69,6 +70,22 @@ def test_off_beats_always_on_until_you_turn_it_back_on(tmp_path, monkeypatch):
     assert hook(session_id="other", user_message="hello")
     cmd("on", session_id="s")
     assert hook(session_id="s", user_message="hello")
+
+
+def test_turning_always_on_off_ends_it_in_open_sessions_that_never_asked(tmp_path, monkeypatch):
+    config = {"always_on": True}
+    hook, cmd = plugin(tmp_path, monkeypatch, config)
+    cmd("on", session_id="asked")
+    for sid in ("s", "asked", "leveled"):
+        assert hook(session_id=sid, user_message="hello")
+    cmd("level code pro", session_id="leveled")
+    cmd("reset", session_id="leveled")
+    assert "Chiron is on" in cmd("status", session_id="s")
+    config["always_on"] = False
+    assert hook(session_id="s", user_message="hello") is None
+    assert hook(session_id="leveled", user_message="hello") is None
+    assert "Chiron is off" in cmd("status", session_id="s")
+    assert hook(session_id="asked", user_message="hello")
 
 
 @pytest.mark.parametrize("value", [False, "false", "no", "0", "", None])
