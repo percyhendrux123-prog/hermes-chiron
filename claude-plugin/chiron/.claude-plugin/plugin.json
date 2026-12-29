@@ -1,8 +1,8 @@
 {
   "name": "axiom-chiron",
   "displayName": "Chiron",
-  "version": "0.1.0",
-  "description": "Reads how much you know about a topic from your own words, with no model call, and adds one short note per turn telling Claude how to talk to you. Always asks before risky steps.",
+  "version": "0.1.1",
+  "description": "Reads how much you know about a topic from your own words, with no model call, and adds one short note per turn telling Claude how to talk to you. Tells Claude to ask before risky steps.",
   "author": {
     "name": "Deploy Axiom"
   },

@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -183,6 +184,55 @@ class TestReading(HookCase):
         self.assertNotIn("<system-reminder>", n)
 
 
+class TestHardening(HookCase):
+    def test_off_beats_always_on(self):
+        on = {"CLAUDE_PLUGIN_OPTION_ALWAYS_ON": "true"}
+        self.assertIsNotNone(self.say("hello", env_extra=on))
+        self.say("/chiron off", env_extra=on)
+        self.assertIsNone(self.say("hello", env_extra=on))
+        self.assertIn("Chiron is off", self.say("/chiron status", env_extra=on)["reason"])
+        self.say("/chiron reset", env_extra=on)
+        self.assertIsNone(self.say("hello", env_extra=on))
+        self.say("/chiron on", env_extra=on)
+        self.assertIsNotNone(self.say("hello", env_extra=on))
+
+    def test_turning_always_on_off_ends_it_in_open_sessions_that_never_asked(self):
+        on = {"CLAUDE_PLUGIN_OPTION_ALWAYS_ON": "true"}
+        self.say("/chiron on", "asked", env_extra=on)
+        for sid in ("s", "asked", "leveled"):
+            self.assertIsNotNone(self.say("hello", sid, env_extra=on))
+        self.say("/chiron level code pro", "leveled", env_extra=on)
+        self.say("/chiron reset", "leveled", env_extra=on)
+        self.assertIsNone(self.say("hello", "s"))
+        self.assertIsNone(self.say("hello", "leveled"))
+        self.assertIn("Chiron is off", self.say("/chiron status", "s")["reason"])
+        self.assertIsNotNone(self.say("hello", "asked"))
+
+    def test_i_am_and_curly_apostrophes(self):
+        self.say("/chiron on")
+        for i, phrase in enumerate(("I am a developer", "I\u2019m a developer")):
+            self.say("/chiron on", f"p{i}")
+            self.say(f"{phrase}, fix the code", f"p{i}")
+            self.assertEqual(self.state()[f"p{i}"]["topics"]["code"]["level"], "pro", phrase)
+
+    def test_long_prompts_are_read_quickly(self):
+        start = time.monotonic()
+        for unit in ("\n", '<pasted_content id="1">'):
+            text = unit * (300_000 // len(unit))
+            hook.read_turn(hook.SessionState(on=True), hook.users_words(text))
+        self.assertLess(time.monotonic() - start, 2.0)
+
+    def test_only_the_first_20000_characters_are_read(self):
+        for pad, want in ((9_990, "pro"), (10_000, "beginner")):
+            st = hook.read_turn(hook.SessionState(on=True), "x " * pad + " i am a developer")
+            self.assertEqual(st.topic(st.last_topic).level, want, pad)
+
+    def test_pasted_blocks_are_removed_in_every_position(self):
+        block = '<pasted_content id="7">secret</pasted_content id="7">'
+        self.assertEqual(hook.users_words(f"a{block}b{block}c").split(), ["a", "b", "c"])
+        self.assertEqual(hook.users_words('a <pasted_content id="7">b'), 'a <pasted_content id="7">b')
+
+
 class TestPrivacy(HookCase):
     def test_no_prompt_text_stored_or_printed_back(self):
         self.say("/chiron on")
@@ -285,8 +335,10 @@ class TestPackaging(unittest.TestCase):
     def test_manifest_and_marketplace(self):
         plugin = json.loads(self.read(PLUGIN, ".claude-plugin", "plugin.json"))
         self.assertEqual((plugin["name"], plugin["displayName"], plugin["version"], plugin["license"]),
-                         ("axiom-chiron", "Chiron", "0.1.0", "MIT"))
+                         ("axiom-chiron", "Chiron", "0.1.1", "MIT"))
         self.assertEqual(plugin["author"], {"name": "Deploy Axiom"})
+        grok = json.loads(self.read(PLUGIN, ".grok-plugin", "plugin.json"))
+        self.assertEqual(grok["version"], plugin["version"])
         self.assertEqual(plugin["homepage"], "https://github.com/percyhendrux123-prog/hermes-chiron")
         self.assertEqual(plugin["repository"], plugin["homepage"])
         self.assertFalse(plugin["userConfig"]["always_on"]["default"])

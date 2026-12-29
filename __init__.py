@@ -25,27 +25,33 @@ def _data_dir() -> Path:
         return Path(home) / "plugin-data" / PLUGIN_ID
 
 
+def _words(message) -> str:
+    """The text of a message. With attachments it is a list of parts; only the text parts are read."""
+    if isinstance(message, list):
+        return " ".join(str(p.get("text") or "") for p in message if isinstance(p, dict) and p.get("type") == "text")
+    return message if isinstance(message, str) else ""
+
+
 def register(ctx):
     store = Store(_data_dir() / "sessions.json")
 
     def always_on() -> bool:
         try:
-            return bool(ctx.get_config("always_on", False))
+            return str(ctx.get_config("always_on", False)).strip().lower() in ("1", "true", "yes", "on")
         except Exception:
             return False
 
-    def pre_llm_call(session_id: str = "", user_message: str = "", **_):
+    def pre_llm_call(session_id: str = "", user_message: str = "", platform: str = "", **_):
         try:
-            if not session_id:
+            # A subagent's or a cron job's prompt was not typed by the person.
+            if not session_id or platform in ("subagent", "cron"):
                 return None
-            msg = user_message if isinstance(user_message, str) else str(user_message or "")
+            msg = _words(user_message)
             if msg.strip().startswith("/"):
                 return None
             with store.locked():  # one cross-process transaction: read, apply the turn, write
                 st = store._get(session_id)
-                if always_on():
-                    st.on = True
-                if not st.on:
+                if not st.active(always_on()):
                     return None
                 st = read_turn(st, msg)
                 store._put(session_id, st)
@@ -55,7 +61,10 @@ def register(ctx):
             return None
 
     def chiron_cmd(raw_args: str = "", session_id: str = "", **_):
-        return command(store, session_id or "default", raw_args, always_on())
+        try:
+            return command(store, session_id or "default", raw_args, always_on())
+        except OSError:  # disk full, unwritable folder, stuck lock
+            return "Chiron could not read or write its state file, so nothing changed."
 
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_command("chiron", chiron_cmd, description="Chiron advisor: on/off/status/level/reset",

@@ -1,7 +1,7 @@
 {
   "name": "axiom-chiron",
   "description": "Opt-in coaching skill; no automatic per-turn level advice or approval gate on Grok.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Deploy Axiom"
   },

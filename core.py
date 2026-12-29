@@ -21,6 +21,8 @@ except ImportError:  # pragma: no cover
 
 LEVELS = ["beginner", "medium", "pro", "maximum"]
 TOPICS = ["setup", "ai", "code", "business", "general"]
+READ_LIMIT = 20_000  # characters of one message that are read
+LOCK_TIMEOUT = 5.0  # seconds to wait for the state file before giving up
 
 # ---- topic detection -------------------------------------------------------
 TOPIC_WORDS = {
@@ -46,7 +48,7 @@ SIG = {
     "beginner": [
         r"\bwhat(?:'s| is| are| does)\b.{0,40}\b(mean|means|is that|a |an )",
         r"\bwhat does .{1,30} mean\b", r"\bi don'?t (know|understand|get)\b", r"\bidk\b",
-        r"\bi'?m (new|not technical|not a tech)", r"\bconfus", r"\bwhere do i (click|find|go)\b",
+        r"\bi(?:'?m| am) (new|not technical|not a tech)", r"\bconfus", r"\bwhere do i (click|find|go)\b",
         r"\bexplain\b", r"\bin plain english\b", r"\bstep by step\b", r"\bwhat'?s that\b",
     ],
     "medium": [
@@ -56,7 +58,7 @@ SIG = {
     "pro": [
         r"`[^`]+`", r"(^|\s)--?[a-z][\w-]+", r"\b(npm|pip|git|ssh|curl|brew|docker|kubectl|uv)\s",
         r"\b\w+\.(py|js|ts|json|yaml|yml|md|sh)\b", r"\bjust do it\b", r"\bskip the (explanation|intro)\b",
-        r"\btl;?dr\b", r"\b(shorter|too long|less words|be brief)\b", r"^\s*\d+[.)]\s", r"\bcron\b",
+        r"\btl;?dr\b", r"\b(shorter|too long|less words|be brief)\b", r"^[ \t]*\d+[.)]\s", r"\bcron\b",
         r"\b(oauth|webhook|sdk|env var|read-only scope|scopes?)\b",
     ],
     "maximum": [
@@ -69,10 +71,10 @@ FRUSTRATION = [r"\bwhy won'?t\b", r"\b(this|it)'?s? (is )?broken\b", r"\bdoesn'?
                r"\bwtf\b", r"\bnothing works\b", r"\bugh\b", r"!!+", r"\bagain\?"]
 
 OVERRIDES = [
-    (r"\bi'?m (a |an )?(dev|developer|engineer|programmer)\b", "pro"),
+    (r"\bi(?:'?m| am) (a |an )?(dev|developer|engineer|programmer)\b", "pro"),
     (r"\b(talk to me like|treat me like) (a |an )?(pro|expert|engineer)\b", "maximum"),
     (r"\bjust do it\b", "pro"),
-    (r"\bi'?m (a )?(beginner|new to this|not technical)\b", "beginner"),
+    (r"\bi(?:'?m| am) (a )?(beginner|new to this|not technical)\b", "beginner"),
     (r"\b(explain it like|eli5|keep it simple)\b", "beginner"),
 ]
 
@@ -110,6 +112,11 @@ class SessionState:
     last_topic: str = "general"
     frustrated: bool = False
     turns: int = 0
+    off: bool = False  # the person typed /chiron off; beats always_on
+
+    def active(self, always_on: bool) -> bool:
+        """`on` is only what the person typed, so turning always_on off again ends the notes it started."""
+        return self.on or (always_on and not self.off)
 
     def topic(self, name: str) -> TopicState:
         if name not in self.topics:
@@ -131,6 +138,7 @@ def carry_level(st: SessionState, topic: str) -> str:
 def read_turn(st: SessionState, text: str) -> SessionState:
     """Apply one user message. At most one level step per turn; two up-signals needed to go up;
     one beginner/confusion signal drops a step; overrides pin the topic."""
+    text = text[:READ_LIMIT].replace("\u2019", "'")  # phones and Macs type a curly apostrophe
     st.turns += 1
     topic = detect_topic(text)
     st.last_topic = topic
@@ -209,7 +217,15 @@ class Store:
     def locked(self):
         with open(self._lock_path, "a+") as fh:
             if fcntl:
-                fcntl.flock(fh, fcntl.LOCK_EX)
+                deadline = time.monotonic() + LOCK_TIMEOUT
+                while True:
+                    try:
+                        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("chiron state file is locked by another process")
+                        time.sleep(0.01)
             try:
                 yield
             finally:
@@ -231,7 +247,8 @@ class Store:
         lt = d.get("last_topic")
         st = SessionState(on=d.get("on") is True, last_topic=lt if lt in TOPICS else "general",
                           frustrated=d.get("frustrated") is True,
-                          turns=d.get("turns") if isinstance(d.get("turns"), int) else 0)
+                          turns=d.get("turns") if isinstance(d.get("turns"), int) else 0,
+                          off=d.get("off") is True)
         topics = d.get("topics")
         for k, v in (topics.items() if isinstance(topics, dict) else []):
             if k in TOPICS and isinstance(v, dict) and v.get("level") in LEVELS:
@@ -247,6 +264,8 @@ class Store:
         a = self._all()
         a[sid] = {"on": st.on, "last_topic": st.last_topic, "frustrated": st.frustrated, "turns": st.turns,
                   "topics": {k: v.to() for k, v in st.topics.items()}, "updated": int(time.time())}
+        if st.off:
+            a[sid]["off"] = True
         # keep the file small: last 200 sessions
         if len(a) > 200:
             def upd(k):
@@ -279,13 +298,12 @@ def command(store: Store, sid: str, raw: str, always_on: bool = False) -> str:
 def _command(store: Store, sid: str, raw: str, always_on: bool) -> str:
     args = (raw or "").strip().split()
     st = store._get(sid)
-    if always_on:
-        st.on = True
     if not args or args[0] == "status":
         lv = {k: v.level + (" (yours)" if v.pinned else "") for k, v in st.topics.items()} or {"general": "beginner"}
-        return f"Chiron is {'on' if st.on else 'off'} for this session. Levels: " + ", ".join(f"{k}={v}" for k, v in lv.items())
+        return f"Chiron is {'on' if st.active(always_on) else 'off'} for this session. Levels: " + ", ".join(f"{k}={v}" for k, v in lv.items())
     if args[0] in ("on", "off"):
         st.on = args[0] == "on"
+        st.off = not st.on
         store._put(sid, st)
         return f"Chiron {'on' if st.on else 'off'} for this session." + (" Everyone starts at beginner." if st.on else "")
     if args[0] == "level" and len(args) == 3 and args[1] in TOPICS and args[2] in LEVELS:
@@ -293,6 +311,6 @@ def _command(store: Store, sid: str, raw: str, always_on: bool) -> str:
         store._put(sid, st)
         return f"Set {args[1]} to {args[2]}. It stays there until you change it."
     if args[0] == "reset":
-        store._put(sid, SessionState(on=st.on))
+        store._put(sid, SessionState(on=st.on, off=st.off))
         return "Levels reset to beginner."
     return "Usage: /chiron [status|on|off|reset|level <setup|ai|code|business|general> <beginner|medium|pro|maximum>]"

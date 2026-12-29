@@ -31,6 +31,7 @@ except ImportError:  # pragma: no cover
 
 MAX_STDIN = 4 * 1024 * 1024
 MAX_SESSIONS = 200
+READ_LIMIT = 20_000  # characters of one prompt that are read
 
 LEVELS = ["beginner", "medium", "pro", "maximum"]
 TOPICS = ["setup", "ai", "code", "business", "general"]
@@ -59,7 +60,7 @@ SIG = {
     "beginner": [
         r"\bwhat(?:'s| is| are| does)\b.{0,40}\b(mean|means|is that|a |an )",
         r"\bwhat does .{1,30} mean\b", r"\bi don'?t (know|understand|get)\b", r"\bidk\b",
-        r"\bi'?m (new|not technical|not a tech)", r"\bconfus", r"\bwhere do i (click|find|go)\b",
+        r"\bi(?:'?m| am) (new|not technical|not a tech)", r"\bconfus", r"\bwhere do i (click|find|go)\b",
         r"\bexplain\b", r"\bin plain english\b", r"\bstep by step\b", r"\bwhat'?s that\b",
     ],
     "medium": [
@@ -69,7 +70,7 @@ SIG = {
     "pro": [
         r"`[^`]+`", r"(^|\s)--?[a-z][\w-]+", r"\b(npm|pip|git|ssh|curl|brew|docker|kubectl|uv)\s",
         r"\b\w+\.(py|js|ts|json|yaml|yml|md|sh)\b", r"\bjust do it\b", r"\bskip the (explanation|intro)\b",
-        r"\btl;?dr\b", r"\b(shorter|too long|less words|be brief)\b", r"^\s*\d+[.)]\s", r"\bcron\b",
+        r"\btl;?dr\b", r"\b(shorter|too long|less words|be brief)\b", r"^[ \t]*\d+[.)]\s", r"\bcron\b",
         r"\b(oauth|webhook|sdk|env var|read-only scope|scopes?)\b",
     ],
     "maximum": [
@@ -82,10 +83,10 @@ FRUSTRATION = [r"\bwhy won'?t\b", r"\b(this|it)'?s? (is )?broken\b", r"\bdoesn'?
                r"\bwtf\b", r"\bnothing works\b", r"\bugh\b", r"!!+", r"\bagain\?"]
 
 OVERRIDES = [
-    (r"\bi'?m (a |an )?(dev|developer|engineer|programmer)\b", "pro"),
+    (r"\bi(?:'?m| am) (a |an )?(dev|developer|engineer|programmer)\b", "pro"),
     (r"\b(talk to me like|treat me like) (a |an )?(pro|expert|engineer)\b", "maximum"),
     (r"\bjust do it\b", "pro"),
-    (r"\bi'?m (a )?(beginner|new to this|not technical)\b", "beginner"),
+    (r"\bi(?:'?m| am) (a )?(beginner|new to this|not technical)\b", "beginner"),
     (r"\b(explain it like|eli5|keep it simple)\b", "beginner"),
 ]
 
@@ -115,9 +116,14 @@ class TopicState:
 
 
 class SessionState:
-    def __init__(self, on=False, last_topic="general", frustrated=False, turns=0):
+    def __init__(self, on=False, last_topic="general", frustrated=False, turns=0, off=False):
         self.on, self.last_topic, self.frustrated, self.turns = on, last_topic, frustrated, turns
+        self.off = off  # the person typed /chiron off; beats always_on
         self.topics = {}
+
+    def active(self, always_on):
+        """`on` is only what the person typed, so turning always_on off again ends the notes it started."""
+        return self.on or (always_on and not self.off)
 
     def topic(self, name):
         if name not in self.topics:
@@ -139,6 +145,7 @@ def carry_level(st, topic):
 def read_turn(st, text):
     """Apply one user message. At most one level step per turn; two up-signals needed to go up;
     one beginner/confusion signal drops a step; overrides pin the topic."""
+    text = text[:READ_LIMIT].replace("\u2019", "'")  # phones and Macs type a curly apostrophe
     st.turns += 1
     topic = detect_topic(text)
     st.last_topic = topic
@@ -263,7 +270,8 @@ class Store:
         turns = d.get("turns")
         st = SessionState(on=d.get("on") is True, last_topic=lt if lt in TOPICS else "general",
                           frustrated=d.get("frustrated") is True,
-                          turns=turns if isinstance(turns, int) and not isinstance(turns, bool) else 0)
+                          turns=turns if isinstance(turns, int) and not isinstance(turns, bool) else 0,
+                          off=d.get("off") is True)
         topics = d.get("topics")
         for k, v in (topics.items() if isinstance(topics, dict) else []):
             if k in TOPICS and isinstance(v, dict) and v.get("level") in LEVELS:
@@ -280,6 +288,8 @@ class Store:
         a = self._all()
         a[sid] = {"on": st.on, "last_topic": st.last_topic, "frustrated": st.frustrated, "turns": st.turns,
                   "topics": {k: v.to() for k, v in st.topics.items()}, "updated": int(time.time())}
+        if st.off:
+            a[sid]["off"] = True
         if len(a) > MAX_SESSIONS:  # keep the file small: last 200 sessions
             def upd(k):
                 u = a[k].get("updated", 0) if isinstance(a[k], dict) else 0
@@ -303,14 +313,13 @@ def run_command(store, sid, raw, always_on):
     args = (raw or "").strip().split()
     with store.locked():
         st = store._get(sid)
-        if always_on:
-            st.on = True
         if not args or args[0] == "status":
             lv = {k: v.level + (" (yours)" if v.pinned else "") for k, v in st.topics.items()} or {"general": "beginner"}
-            return (f"Chiron is {'on' if st.on else 'off'} for this session. Levels: "
+            return (f"Chiron is {'on' if st.active(always_on) else 'off'} for this session. Levels: "
                     + ", ".join(f"{k}={v}" for k, v in lv.items()))
         if args[0] in ("on", "off"):
             st.on = args[0] == "on"
+            st.off = not st.on
             store._put(sid, st)
             return (f"Chiron {'on' if st.on else 'off'} for this session."
                     + (" Everyone starts at beginner." if st.on else ""))
@@ -320,18 +329,28 @@ def run_command(store, sid, raw, always_on):
             store._put(sid, st)
             return f"Set {args[1]} to {args[2]}. It stays there until you change it."
         if args[0] == "reset":
-            store._put(sid, SessionState(on=st.on))
+            store._put(sid, SessionState(on=st.on, off=st.off))
             return "Levels reset to beginner."
     return "Usage: /chiron [status|on|off|reset|level <setup|ai|code|business|general> <beginner|medium|pro|maximum>]"
 
 
 COMMAND_RE = re.compile(r"^\s*/(?:axiom-chiron:)?chiron(?:\s+(.*))?\s*$", re.S)
-PASTE_RE = re.compile(r"<pasted_content id=\"[^\"]*\">.*?</pasted_content id=\"[^\"]*\">", re.S)
+PASTE_OPEN_RE = re.compile(r"<pasted_content id=\"[^\"]*\">")
+PASTE_CLOSE_RE = re.compile(r"</pasted_content id=\"[^\"]*\">")
 
 
 def users_words(prompt):
     """The prompt without pasted blocks: pasted logs and code are not the user's own words."""
-    return PASTE_RE.sub(" ", prompt)
+    # Walked by hand: one regex for open-to-close rescans the whole prompt at every unclosed tag.
+    out, pos = [], 0
+    while True:
+        start = PASTE_OPEN_RE.search(prompt, pos)
+        end = start and PASTE_CLOSE_RE.search(prompt, start.end())
+        if not end:
+            out.append(prompt[pos:])
+            return " ".join(out)
+        out.append(prompt[pos:start.start()])
+        pos = end.end()
 
 
 def always_on():
@@ -356,9 +375,7 @@ def handle(event, store):
         return None
     with store.locked():  # one cross-process transaction: read, apply the turn, write
         st = store._get(sid)
-        if always_on():
-            st.on = True
-        if not st.on:
+        if not st.active(always_on()):
             return None
         st = read_turn(st, users_words(prompt))
         store._put(sid, st)

@@ -11,7 +11,7 @@ It is the Claude Code counterpart of [Chiron for Hermes Agent](https://github.co
 - Everyone starts at beginner. A first message on a topic with two or more clear signals is read at that level directly. After that a level moves at most one step per turn and needs two signals to go up, and one sign of confusion takes it down one step. A new topic starts one step below your highest level elsewhere.
 - Your word wins. "I am a developer", "just do it", or `/chiron level code pro` pins a topic until you change it.
 - Floor at every level. The note always says that before anything risky (spending money, sending or publishing, deleting, credentials), Claude should say what will happen and wait for a clear yes. This is a request in Claude's context, not a gate. Claude Code's own permission system is what actually blocks tool calls.
-- Off by default. Chiron does nothing in a session until you type `/chiron on`, unless you turn on the `always_on` option.
+- Off by default. Chiron does nothing in a session until you type `/chiron on`, unless you turn on the `always_on` option. `/chiron off` still turns it off for that session.
 
 ## How it works
 
@@ -34,8 +34,8 @@ One hook on `UserPromptSubmit`, a single Python script using only the standard l
 
 ## Before you install
 
-- **What it reads:** the text of the prompt you submit, passed to the hook on standard input. Pasted blocks (the `<pasted_content>` sections Claude Code marks) are left out, because pasted logs and code are not your words.
-- **What it stores:** one JSON file of per-session levels, which topics have been seen, an up-vote counter, an on/off flag and a timestamp, for the last 200 sessions. Session ids are the keys. **No prompt text is stored.** It lives in the plugin's data folder (`${CLAUDE_PLUGIN_DATA}`, under `~/.claude/plugins/data/`), which Claude Code deletes when you uninstall the plugin. Set `CHIRON_DATA_DIR` to use another folder. The folder is created 0700 and the files 0600, and an existing folder is tightened, never widened. A symlink where the state file should be is refused. A `.lock` file and short-lived temp files sit beside it for safe concurrent writes.
+- **What it reads:** the text of the prompt you submit (the first 20,000 characters), passed to the hook on standard input. Pasted blocks (the `<pasted_content>` sections Claude Code marks) are left out, because pasted logs and code are not your words.
+- **What it stores:** one JSON file of per-session levels, which topics have been seen, an up-vote counter, an on/off flag (and a mark when you typed `/chiron off`) and a timestamp, for the last 200 sessions. Session ids are the keys. **No prompt text is stored.** It lives in the plugin's data folder (`${CLAUDE_PLUGIN_DATA}`, under `~/.claude/plugins/data/`), which Claude Code deletes when you uninstall the plugin. Set `CHIRON_DATA_DIR` to use another folder. The folder is created 0700 and the files 0600, and an existing folder is tightened, never widened. A symlink where the state file should be is refused. A `.lock` file and short-lived temp files sit beside it for safe concurrent writes.
 - **What it sends to Claude:** the note, which is fixed text chosen by topic and level, plus the topic and level labels. Your words are never copied into it.
 - **Network at runtime, shell commands, background processes, stored credentials, telemetry:** none.
 - **Requires:** `python3` on your PATH, and a Claude Code version with the `UserPromptSubmit` hook and plugin `userConfig` options with a boolean type.
@@ -65,6 +65,7 @@ claude --plugin-dir ./claude-plugin/chiron
 ## Known gaps
 
 - **`UserPromptSubmit` also fires on prompts that are not typed by you.** Claude Code runs it when a scheduled task or `/loop` iteration fires, when a background subagent reports back, and when another session sends your session a message. The hook receives no flag that says which is which, so Chiron reads those texts as if you had written them. In a session with a lot of that traffic, levels may drift. Turn Chiron off for those sessions.
+- **Phrase matching only.** It reads English phrases and does not understand negation or quotes: "don't just do it" still pins `pro`.
 - **Command replies look like a block.** `/chiron` is also a skill, so it shows in the `/` menu, but its reply comes from the hook as a "blocked by hook" message, not as a normal chat line.
 - **If hooks are disabled** (`disableAllHooks`, or an organization policy that blocks plugin hooks), the `/chiron` skill runs as a normal prompt instead. Its text tells Claude that nothing changed and to say so. The notes also stop.
 - **Fail-open.** If the hook hits any error (bad input, unwritable folder, symlinked state file), it exits quietly and your prompt goes through with no note. A `/chiron` command in that case reaches the skill described above and does nothing.
